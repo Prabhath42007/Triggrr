@@ -96,6 +96,9 @@ export default function Navbar() {
 
           {/* ── Desktop CTA ───────────────────────────────── */}
           <div className="hidden md:flex items-center gap-3">
+            <Link to="/portal/login" className="btn-outline text-sm px-4 py-2.5">
+              Client Login
+            </Link>
             <Link to="/get-started" className="btn-primary text-sm px-5 py-2.5">
               Get Started
               <i className="ti ti-arrow-right text-base" aria-hidden="true" />
@@ -148,6 +151,13 @@ export default function Navbar() {
               {link.label}
             </NavLink>
           ))}
+
+          <Link
+            to="/portal/login"
+            className="flex items-center px-3 py-2.5 rounded-lg text-sm font-semibold text-purple-300 hover:bg-purple-subtle"
+          >
+            Client Login
+          </Link>
 
           {/* CTA in mobile menu */}
           <Link
