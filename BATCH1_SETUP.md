@@ -9,8 +9,8 @@ Batch 1 targets the first 10 customers. It uses one React/Vite frontend, one Fas
 - Google automation connections use a second Google OAuth Web client owned by FastAPI. The customer separately approves Google Sheets or Gmail permissions.
 - FastAPI stores Google access and refresh tokens encrypted using TOKEN_ENCRYPTION_KEY. The encryption key is kept only in the backend environment.
 - n8n does not receive the customer's raw Google refresh token. It calls the Triggrr FastAPI token broker using a per-deployment workflow token.
-- The initial broker supports Google Sheets read/append and Gmail send. It does not provide arbitrary Google API access or Slack yet.
-- The UI enables Google Sheets and Gmail authorization. Slack is intentionally not shown as connected until Slack OAuth and broker actions are implemented.
+- The initial broker supports Google Sheets read/append, Gmail read/send (with separate scopes), and Slack channel message posting.
+- Slack authorization requests only the bot chat:write scope. The Triggrr app must be invited to any channel where it should post.
 
 This avoids depending on unverified injection of external refresh tokens into native n8n credentials. n8n uses HTTP Request nodes to call the broker.
 
@@ -90,6 +90,16 @@ The Sheets scope allows read/write access to the user's spreadsheets. The Gmail 
 
 Localhost OAuth is only suitable for testing on the same machine running FastAPI. A remote customer cannot send their browser to your laptop's localhost. Before the first external client connects an app, deploy FastAPI to a public HTTPS URL and register that exact public callback URI in the automation Google client.
 
+### C. Slack workspace authorization client
+1. Create a Slack app at https://api.slack.com/apps. Under OAuth & Permissions, add the bot scope chat:write.
+2. Add the redirect URL http://localhost:8000/oauth/slack/callback for local testing. Before external client use, replace it with the public HTTPS FastAPI callback URL.
+3. Add the bot token scope chat:write only. Do not add channel history, user list or other scopes for this initial integration.
+4. Install the app to your test workspace and copy its Client ID and Client Secret into backend/.env as SLACK_CLIENT_ID and SLACK_CLIENT_SECRET.
+5. Enable token rotation in the Slack app. The backend persists encrypted refresh tokens and rotates them when the access token approaches expiry.
+6. A workspace admin connects Slack from the Triggrr portal. The Slack bot must be invited into the destination channel before it can post there.
+
+The first Slack broker action sends a message to a channel ID supplied in the workflow. It does not read channels or users. Slack's chat.postMessage requires chat:write; the bot must be a member of the channel to post there. In the workflow, add an HTTP Request node to POST /internal/slack/chat/post with the deployment Header Auth credential and JSON body containing connection_id, reservation_id, channel_id and text. See Slack's official docs: https://docs.slack.dev/reference/methods/chat.postMessage/ and https://docs.slack.dev/authentication/using-token-rotation/.
+
 ## 4. Configure FastAPI
 
 1. Create a Python virtual environment inside backend.
@@ -98,11 +108,11 @@ Localhost OAuth is only suitable for testing on the same machine running FastAPI
 4. Set the Supabase URL, publishable key and server-side secret key.
 5. Generate a Fernet key:
    python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
-   Put the result in TOKEN_ENCRYPTION_KEY. Back it up securely. Losing it makes stored Google tokens undecryptable.
+   Put the result in TOKEN_ENCRYPTION_KEY. Back it up securely. Losing it makes stored Google and Slack tokens undecryptable.
 6. Generate an admin key:
    python -c "import secrets; print(secrets.token_urlsafe(48))"
    Put it in TRIGGRR_ADMIN_API_KEY.
-7. Set the separate automation Google OAuth client ID, secret and callback URL.
+7. Set the separate automation Google OAuth client ID, secret and callback URL. Also configure the Slack app Client ID, Client Secret and callback URL if you will use Slack.
 8. Set FRONTEND_URL and CORS_ORIGINS to the actual frontend origin(s).
 9. From the backend directory run:
    uvicorn app.main:app --reload --port 8000
@@ -136,7 +146,7 @@ Supabase's Google sign-in client is not the same OAuth client used for Google Sh
 7. In Supabase, verify the integration connection row exists and the token row in integration_secrets contains encrypted ciphertext, not a raw token.
 8. Never print or copy access/refresh tokens into chat, GitHub, n8n node JSON or browser logs.
 
-Test Google Sheets, Gmail send-only and Gmail support-inbox connections separately. Test the Disconnect action. It removes Triggrr's encrypted token record and attempts Google-side revocation; if Google revocation cannot be confirmed, the local connection is still disabled and the account owner should remove Triggrr from their Google Account permissions.
+Test Google Sheets, Gmail send-only, Gmail support-inbox and Slack workspace connections separately. Test the Disconnect action. It removes Triggrr's encrypted token record and attempts Google-side revocation; if Google revocation cannot be confirmed, the local connection is still disabled and the account owner should remove Triggrr from their Google Account permissions.
 
 ## 7. Provision one n8n workflow for a client
 
@@ -175,10 +185,11 @@ Broker actions available in this initial version:
 - POST /internal/google/gmail/list (Gmail support connector only)
 - POST /internal/google/gmail/get (Gmail support connector only)
 - POST /internal/google/gmail/send
+- POST /internal/slack/chat/post
 
 Every broker request also requires the deployment's Header Auth credential and the same reservation_id. The Gmail send request also includes integration_kind set to gmail_send or gmail_support. Gmail list/get require the gmail_support connection. The API verifies that the reservation and Google connection belong to the deployment's organization and service. Do not pass an organization ID from the workflow. Reservations expire after two hours; a later authorize request reclaims stale reservations.
 
-This first version intentionally uses FastAPI as the Google API broker. Gmail list/get uses the support-only read scope; Gmail send supports both send-only and support connections. The broker does not request broad Gmail modify permission. It does not create native Gmail/Sheets OAuth credentials in n8n. That keeps customer refresh tokens outside n8n and avoids relying on undocumented credential injection. Add more provider actions as explicit, narrow broker endpoints. Slack OAuth and Slack broker operations are not included in this implementation.
+This first version intentionally uses FastAPI as the Google API broker. Gmail list/get uses the support-only read scope; Gmail send supports both send-only and support connections. The broker does not request broad Gmail modify permission. It does not create native Gmail/Sheets OAuth credentials in n8n. That keeps customer refresh tokens outside n8n and avoids relying on undocumented credential injection. Add more provider actions as explicit, narrow broker endpoints. Slack uses a separate Slack app OAuth flow and a minimal chat:write bot scope. The bot must be invited into the target channel. The broker endpoint is POST /internal/slack/chat/post; it accepts connection_id, reservation_id, channel_id and text. Slack tokens and refresh tokens are encrypted and remain server-side.
 
 ## 9. Local n8n Docker configuration
 
@@ -227,6 +238,8 @@ Batch 1 is not production-ready merely because the portal renders. It is ready f
 - Password and Google sign-in work for an invited account.
 - A separate Google Sheets authorization works and refreshes after access-token expiry.
 - Gmail send works with the approved test account.
+- Gmail support inbox read/list/get works only with the read-only support connector and approved Google scopes.
+- Slack workspace authorization succeeds and the bot can post only to a channel it has been invited to.
 - One deployment token can only access one client's deployment.
 - Trial/usage authorization blocks expired, suspended and exhausted services.
 - Successful executions commit usage; failed executions release reservations.

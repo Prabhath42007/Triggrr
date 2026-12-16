@@ -20,6 +20,13 @@ alter table public.automation_deployments
   add column if not exists workflow_token_hash text,
   add column if not exists workflow_token_prefix text;
 
+alter table public.integration_connections
+  add column if not exists account_label text;
+
+create unique index if not exists idx_slack_workspace_unique
+  on public.integration_connections(organization_id, account_label)
+  where provider = 'slack_chat' and account_label is not null;
+
 create unique index if not exists idx_automation_workflow_token_hash
   on public.automation_deployments(workflow_token_hash)
   where workflow_token_hash is not null;

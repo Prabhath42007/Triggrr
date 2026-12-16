@@ -12,6 +12,9 @@ class Settings(BaseSettings):
     google_oauth_client_id: str | None = None
     google_oauth_client_secret: str | None = None
     google_oauth_redirect_uri: str = "http://localhost:8000/oauth/google/callback"
+    slack_client_id: str | None = None
+    slack_client_secret: str | None = None
+    slack_oauth_redirect_uri: str = "http://localhost:8000/oauth/slack/callback"
     frontend_url: str = "http://localhost:3000"
     cors_origins: str = "http://localhost:3000"
     rate_limit_storage_uri: str = "memory://"

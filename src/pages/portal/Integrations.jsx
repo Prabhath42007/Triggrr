@@ -25,6 +25,13 @@ const providers = [
     permission: "Gmail read-only plus send. This is a restricted Google scope and may require verification.",
     serviceSlugs: ["ai-support-triage"],
   },
+  {
+    id: "slack_chat",
+    name: "Slack",
+    description: "Send automation alerts and escalation notifications to channels where the Triggrr app is invited.",
+    permission: "Send messages as the Triggrr Slack app (chat:write). No channel or user-reading scopes requested.",
+    serviceSlugs: ["lead-management", "ai-support-triage", "price-monitoring"],
+  },
 ];
 
 export default function PortalIntegrations() {
@@ -113,7 +120,10 @@ export default function PortalIntegrations() {
     setNotice("");
     setConnecting(provider.id);
     try {
-      const result = await portalRequest("/api/v1/oauth/google/start", session, {
+      const oauthPath = provider.id === "slack_chat"
+        ? "/api/v1/oauth/slack/start"
+        : "/api/v1/oauth/google/start";
+      const result = await portalRequest(oauthPath, session, {
         method: "POST",
         body: JSON.stringify({
           integration_kind: provider.id,
@@ -164,7 +174,7 @@ export default function PortalIntegrations() {
 
                 {linked.map((item) => (
                   <div key={item.id} className="mt-4 flex items-center justify-between gap-2 rounded-xl border border-white/[0.06] bg-white/[0.025] px-3 py-3">
-                    <div className="min-w-0"><p className="truncate text-sm font-semibold text-slate-200">{item.account_email || "Google account"}</p><p className="mt-1 text-[11px] text-slate-500">{item.status === "connected" ? "Authorization active" : "Reconnect required"}</p></div>
+                    <div className="min-w-0"><p className="truncate text-sm font-semibold text-slate-200">{item.account_label || item.account_email || "Connected account"}</p><p className="mt-1 text-[11px] text-slate-500">{item.status === "connected" ? "Authorization active" : "Reconnect required"}</p></div>
                     <div className="flex items-center gap-2">
                       <span className="text-[10px] font-semibold uppercase text-slate-500">{item.status}</span>
                       {item.status === "connected" && <button type="button" disabled={Boolean(disconnecting)} onClick={() => disconnect(item)} className="text-[11px] font-semibold text-red-300 hover:text-red-200 disabled:opacity-40">{disconnecting === item.id ? "Removing…" : "Disconnect"}</button>}

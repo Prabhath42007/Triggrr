@@ -7,6 +7,7 @@ from email.message import EmailMessage
 from typing import Any
 from urllib.parse import quote, urlencode
 from uuid import UUID
+from typing import Literal
 
 import httpx
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
@@ -28,6 +29,15 @@ from app.google_oauth import (
 from app.supabase_rest import call_rpc, delete_rows, insert_rows, patch_rows, select_rows
 from app.workflow_auth import get_workflow_deployment
 from app.rate_limit import limiter
+from app.slack_oauth import (
+    SLACK_SERVICES,
+    build_slack_authorization_url,
+    exchange_slack_code,
+    post_slack_message,
+    refresh_slack_token,
+    revoke_slack_token,
+    slack_expiry,
+)
 
 router = APIRouter(prefix="/api/v1", tags=["client portal"])
 oauth_router = APIRouter(tags=["Google OAuth"])
@@ -92,7 +102,7 @@ async def get_dashboard(context: dict[str, Any] = Depends(get_current_organizati
     integrations = await select_rows(
         "integration_connections",
         {
-            "select": "id,provider,account_email,status,granted_scopes,connected_at",
+            "select": "id,provider,account_email,account_label,status,granted_scopes,connected_at",
             "organization_id": "eq." + org["id"],
             "order": "connected_at.desc",
         },
@@ -142,7 +152,7 @@ async def get_integrations(context: dict[str, Any] = Depends(get_current_organiz
     items = await select_rows(
         "integration_connections",
         {
-            "select": "id,provider,account_email,status,granted_scopes,connected_at",
+            "select": "id,provider,account_email,account_label,status,granted_scopes,connected_at",
             "organization_id": "eq." + context["organization"]["id"],
             "order": "connected_at.desc",
         },
@@ -225,6 +235,56 @@ async def start_google_oauth(
         integration_kind=body.integration_kind,
     )
     return {"authorization_url": authorization_url}
+
+
+class SlackOAuthStartRequest(BaseModel):
+    integration_kind: Literal["slack_chat"]
+    service_slug: str = Field(min_length=1, max_length=100)
+
+
+@router.post("/oauth/slack/start")
+@limiter.limit("6/minute")
+async def start_slack_oauth(
+    request: Request,
+    body: SlackOAuthStartRequest,
+    context: dict[str, Any] = Depends(require_org_admin),
+):
+    org = context["organization"]
+    if body.integration_kind != "slack_chat" or body.service_slug not in SLACK_SERVICES:
+        raise HTTPException(status_code=403, detail="Slack is not approved for this service.")
+    eligible = await _load_services(org["id"])
+    target = next(
+        (item for item in eligible if item.get("service", {}).get("slug") == body.service_slug),
+        None,
+    )
+    if not target or target.get("status") not in {"active", "trialing"}:
+        raise HTTPException(status_code=403, detail="This service is not active for your organization.")
+    if target.get("status") == "trialing":
+        trial_end = target.get("trial_ends_at")
+        if not trial_end or datetime.fromisoformat(trial_end.replace("Z", "+00:00")) <= datetime.now(timezone.utc):
+            raise HTTPException(status_code=403, detail="The service trial has expired.")
+    usage_limit = target.get("usage_limit")
+    if usage_limit is not None and (
+        int(target.get("usage_count") or 0) + int(target.get("usage_reserved") or 0)
+    ) >= int(usage_limit):
+        raise HTTPException(status_code=403, detail="The service usage limit has been reached.")
+
+    state = secrets.token_urlsafe(32)
+    from datetime import timedelta
+    await insert_rows(
+        "oauth_attempts",
+        {
+            "organization_id": org["id"],
+            "user_id": context["user"]["id"],
+            "provider": "slack",
+            "state_hash": hash_token(state),
+            "requested_scopes": ["chat:write"],
+            "integration_kind": "slack_chat",
+            "service_slug": body.service_slug,
+            "expires_at": (datetime.now(timezone.utc) + timedelta(minutes=10)).isoformat(),
+        },
+    )
+    return {"authorization_url": build_slack_authorization_url(state)}
 
 
 @oauth_router.get("/oauth/google/callback")
@@ -411,17 +471,23 @@ async def disconnect_integration(
     if secrets_rows:
         refresh_token = decrypt_secret(secrets_rows[0].get("refresh_token_ciphertext"))
         access_token = decrypt_secret(secrets_rows[0].get("access_token_ciphertext"))
-        token_to_revoke = refresh_token or access_token
+        if connection["provider"] == "slack_chat":
+            token_to_revoke = access_token
+        else:
+            token_to_revoke = refresh_token or access_token
         if token_to_revoke:
             try:
-                async with httpx.AsyncClient(timeout=10.0) as client:
-                    response = await client.post(
-                        "https://oauth2.googleapis.com/revoke",
-                        data={"token": token_to_revoke},
-                        headers={"Content-Type": "application/x-www-form-urlencoded"},
-                    )
-                provider_revocation_confirmed = response.status_code == 200
-            except httpx.HTTPError:
+                if connection["provider"] == "slack_chat":
+                    provider_revocation_confirmed = await revoke_slack_token(token_to_revoke)
+                else:
+                    async with httpx.AsyncClient(timeout=10.0) as client:
+                        response = await client.post(
+                            "https://oauth2.googleapis.com/revoke",
+                            data={"token": token_to_revoke},
+                            headers={"Content-Type": "application/x-www-form-urlencoded"},
+                        )
+                    provider_revocation_confirmed = response.status_code == 200
+            except (httpx.HTTPError, HTTPException):
                 provider_revocation_confirmed = False
 
     await delete_rows(
@@ -444,6 +510,133 @@ async def disconnect_integration(
         "provider_revocation_confirmed": provider_revocation_confirmed,
         "message": "Triggrr has disabled this connection and removed its stored tokens.",
     }
+
+
+@oauth_router.get("/oauth/slack/callback")
+@limiter.limit("20/minute")
+async def slack_oauth_callback(
+    request: Request,
+    code: str | None = None,
+    state: str | None = None,
+    error: str | None = None,
+):
+    frontend = settings.frontend_url.rstrip("/")
+    if error or not code or not state:
+        return RedirectResponse(frontend + "/portal/integrations?oauth=error", status_code=303)
+
+    state_hash = hash_token(state)
+    attempts = await select_rows(
+        "oauth_attempts",
+        {
+            "select": "*",
+            "provider": "eq.slack",
+            "state_hash": "eq." + state_hash,
+            "consumed_at": "is.null",
+        },
+        limit=1,
+    )
+    if not attempts:
+        return RedirectResponse(frontend + "/portal/integrations?oauth=error", status_code=303)
+    attempt = attempts[0]
+    membership = await select_rows(
+        "organization_members",
+        {
+            "select": "id",
+            "organization_id": "eq." + attempt["organization_id"],
+            "user_id": "eq." + attempt["user_id"],
+        },
+        limit=1,
+    )
+    active_org = await select_rows(
+        "organizations",
+        {
+            "select": "id",
+            "id": "eq." + attempt["organization_id"],
+            "status": "eq.active",
+        },
+        limit=1,
+    )
+    expires = datetime.fromisoformat(attempt["expires_at"].replace("Z", "+00:00"))
+    if not membership or not active_org or expires <= datetime.now(timezone.utc):
+        return RedirectResponse(frontend + "/portal/integrations?oauth=error", status_code=303)
+
+    consumed = await patch_rows(
+        "oauth_attempts",
+        {
+            "state_hash": "eq." + state_hash,
+            "provider": "eq.slack",
+            "consumed_at": "is.null",
+            "expires_at": "gt." + _now_iso(),
+        },
+        {"consumed_at": _now_iso()},
+    )
+    if not consumed:
+        return RedirectResponse(frontend + "/portal/integrations?oauth=error", status_code=303)
+
+    try:
+        token_response = await exchange_slack_code(code)
+        team = token_response.get("team") or {}
+        team_id = team.get("id")
+        team_name = team.get("name") or team_id
+        if not team_id:
+            raise HTTPException(status_code=400, detail="Slack did not return a workspace identifier.")
+
+        existing = await select_rows(
+            "integration_connections",
+            {
+                "select": "id",
+                "organization_id": "eq." + attempt["organization_id"],
+                "provider": "eq.slack_chat",
+                "account_label": "eq." + str(team_name) + " (" + str(team_id) + ")",
+            },
+            limit=1,
+        )
+        account_label = str(team_name) + " (" + str(team_id) + ")"
+        connection_payload = {
+            "organization_id": attempt["organization_id"],
+            "provider": "slack_chat",
+            "account_label": account_label,
+            "status": "connected",
+            "granted_scopes": (token_response.get("scope") or "").split(","),
+            "connected_at": _now_iso(),
+            "updated_at": _now_iso(),
+        }
+        if existing:
+            await patch_rows(
+                "integration_connections",
+                {"id": "eq." + existing[0]["id"]},
+                connection_payload,
+            )
+            connection_id = existing[0]["id"]
+        else:
+            rows = await insert_rows("integration_connections", connection_payload)
+            if not rows:
+                raise HTTPException(status_code=502, detail="Could not save the Slack workspace.")
+            connection_id = rows[0]["id"]
+
+        refresh_token = token_response.get("refresh_token")
+        token_payload = {
+            "integration_connection_id": connection_id,
+            "access_token_ciphertext": encrypt_secret(token_response["access_token"]),
+            "refresh_token_ciphertext": encrypt_secret(refresh_token),
+            "access_token_expires_at": slack_expiry(token_response).isoformat(),
+            "token_type": "Bearer",
+            "updated_at": _now_iso(),
+        }
+        await insert_rows(
+            "integration_secrets",
+            token_payload,
+            on_conflict="integration_connection_id",
+        )
+        await _record_audit(
+            attempt["organization_id"],
+            attempt["user_id"],
+            "slack_integration_connected",
+            {"workspace": account_label},
+        )
+        return RedirectResponse(frontend + "/portal/integrations?oauth=connected", status_code=303)
+    except Exception:
+        return RedirectResponse(frontend + "/portal/integrations?oauth=error", status_code=303)
 
 
 class WorkflowProvisionRequest(BaseModel):
@@ -678,6 +871,109 @@ async def _integration_access(
     if not access_token:
         raise HTTPException(status_code=409, detail="Google access token is unavailable. Reconnect the account.")
     return connection, access_token
+
+
+async def _slack_access(
+    connection_id: UUID,
+    deployment: dict[str, Any],
+    reservation_id: UUID,
+) -> tuple[dict[str, Any], str]:
+    await _get_reservation_for_deployment(reservation_id, deployment)
+    service_slug = deployment["client_service"]["service"]["slug"]
+    if service_slug not in SLACK_SERVICES:
+        raise HTTPException(status_code=403, detail="Slack is not enabled for this workflow service.")
+
+    connections = await select_rows(
+        "integration_connections",
+        {
+            "select": "id,organization_id,provider,account_label,status,granted_scopes",
+            "id": "eq." + str(connection_id),
+            "organization_id": "eq." + deployment["organization_id"],
+            "provider": "eq.slack_chat",
+            "status": "eq.connected",
+        },
+        limit=1,
+    )
+    if not connections:
+        raise HTTPException(status_code=404, detail="The Slack workspace is not connected.")
+    connection = connections[0]
+    if "chat:write" not in (connection.get("granted_scopes") or []):
+        raise HTTPException(status_code=403, detail="The Slack installation has not granted chat:write.")
+
+    secrets_rows = await select_rows(
+        "integration_secrets",
+        {
+            "select": "access_token_ciphertext,refresh_token_ciphertext,access_token_expires_at",
+            "integration_connection_id": "eq." + str(connection_id),
+        },
+        limit=1,
+    )
+    if not secrets_rows:
+        raise HTTPException(status_code=409, detail="Slack credentials are unavailable. Reconnect the workspace.")
+
+    secret_row = secrets_rows[0]
+    from datetime import timedelta
+    expires_at = datetime.fromisoformat(secret_row["access_token_expires_at"].replace("Z", "+00:00"))
+    if expires_at <= datetime.now(timezone.utc) + timedelta(minutes=2):
+        refresh_token = decrypt_secret(secret_row.get("refresh_token_ciphertext"))
+        if not refresh_token:
+            await patch_rows(
+                "integration_connections",
+                {"id": "eq." + str(connection_id)},
+                {"status": "reauthorization_required", "updated_at": _now_iso()},
+            )
+            raise HTTPException(status_code=409, detail="Slack authorization expired. Reconnect the workspace.")
+        try:
+            refreshed = await refresh_slack_token(refresh_token)
+        except HTTPException:
+            await patch_rows(
+                "integration_connections",
+                {"id": "eq." + str(connection_id)},
+                {"status": "reauthorization_required", "updated_at": _now_iso()},
+            )
+            raise
+        access_token = refreshed["access_token"]
+        new_refresh = refreshed.get("refresh_token") or refresh_token
+        await patch_rows(
+            "integration_secrets",
+            {"integration_connection_id": "eq." + str(connection_id)},
+            {
+                "access_token_ciphertext": encrypt_secret(access_token),
+                "refresh_token_ciphertext": encrypt_secret(new_refresh),
+                "access_token_expires_at": slack_expiry(refreshed).isoformat(),
+                "updated_at": _now_iso(),
+            },
+        )
+    else:
+        access_token = decrypt_secret(secret_row.get("access_token_ciphertext"))
+    if not access_token:
+        raise HTTPException(status_code=409, detail="Slack access token is unavailable. Reconnect the workspace.")
+    return connection, access_token
+
+
+class SlackPostMessageRequest(BaseModel):
+    connection_id: UUID
+    reservation_id: UUID
+    channel_id: str = Field(min_length=2, max_length=128)
+    text: str = Field(min_length=1, max_length=40000)
+
+
+@internal_router.post("/slack/chat/post")
+async def slack_chat_post(
+    body: SlackPostMessageRequest,
+    deployment: dict[str, Any] = Depends(get_workflow_deployment),
+):
+    _, access_token = await _slack_access(
+        body.connection_id,
+        deployment,
+        body.reservation_id,
+    )
+    result = await post_slack_message(access_token, body.channel_id, body.text)
+    return {
+        "ok": True,
+        "channel": result.get("channel"),
+        "ts": result.get("ts"),
+    }
 
 
 class SheetsReadRequest(BaseModel):

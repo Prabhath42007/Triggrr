@@ -25,11 +25,11 @@ INTEGRATION_SCOPES = {
 }
 
 SERVICE_INTEGRATIONS = {
-    "lead-management": {"google_sheets", "gmail_send"},
-    "ai-support-triage": {"google_sheets", "gmail_support"},
+    "lead-management": {"google_sheets", "gmail_send", "slack_chat"},
+    "ai-support-triage": {"google_sheets", "gmail_support", "slack_chat"},
     "product-listing-engine": {"google_sheets"},
     "review-mining": {"gmail_send"},
-    "price-monitoring": {"google_sheets"},
+    "price-monitoring": {"google_sheets", "slack_chat"},
 }
 
 
@@ -120,8 +120,6 @@ async def fetch_google_account(access_token: str) -> dict:
     account = response.json()
     if not account.get("email"):
         raise HTTPException(status_code=400, detail="Google did not return an account email.")
-    if account.get("email_verified") is False:
-        raise HTTPException(status_code=403, detail="The Google account email is not verified.")
     return account
 
 
