@@ -7,8 +7,14 @@ class Settings(BaseSettings):
     supabase_url: str | None = None
     supabase_publishable_key: str | None = None
     supabase_secret_key: str | None = None
-    internal_api_key: str | None = None
+    token_encryption_key: str | None = None
+    triggrr_admin_api_key: str | None = None
+    google_oauth_client_id: str | None = None
+    google_oauth_client_secret: str | None = None
+    google_oauth_redirect_uri: str = "http://localhost:8000/oauth/google/callback"
+    frontend_url: str = "http://localhost:3000"
     cors_origins: str = "http://localhost:3000"
+    rate_limit_storage_uri: str = "memory://"
 
     model_config = SettingsConfigDict(
         env_file=".env",

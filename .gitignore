@@ -79,3 +79,17 @@ coverage/
 .cache/
 tmp/
 temp/
+
+
+# Triggrr Batch 1 backend and deployment safety
+backend/.env
+backend/.venv/
+backend/__pycache__/
+**/*.py[cod]
+**/.pytest_cache/
+**/.coverage
+n8n_data_backup*.tar.gz
+*.dump
+*.dump.gz
+*.sqlite
+*.sqlite3

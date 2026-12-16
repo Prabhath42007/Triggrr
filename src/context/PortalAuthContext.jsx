@@ -33,6 +33,17 @@ export function PortalAuthProvider({ children }) {
     return await supabase.auth.signInWithPassword({ email, password });
   }, []);
 
+  const signInWithGoogle = useCallback(async () => {
+    if (!supabase) return { error: new Error("Supabase is not configured.") };
+    return await supabase.auth.signInWithOAuth({
+      provider: "google",
+      options: {
+        redirectTo: window.location.origin + "/portal",
+        queryParams: { prompt: "select_account" },
+      },
+    });
+  }, []);
+
   const signOut = useCallback(async () => {
     if (!supabase) return { error: null };
     return await supabase.auth.signOut();
@@ -56,10 +67,11 @@ export function PortalAuthProvider({ children }) {
     loading,
     configured: supabaseConfigured,
     signIn,
+    signInWithGoogle,
     signOut,
     resetPassword,
     updatePassword,
-  }), [session, loading, signIn, signOut, resetPassword, updatePassword]);
+  }), [session, loading, signIn, signInWithGoogle, signOut, resetPassword, updatePassword]);
 
   return <PortalAuthContext.Provider value={value}>{children}</PortalAuthContext.Provider>;
 }

@@ -1,67 +1,234 @@
-# Triggrr Batch 1 — Client Portal Foundation
+# Triggrr Batch 1 — implementation and local setup
 
-## Included in this branch
-- A separate /portal client login and dashboard experience using the existing Triggrr visual system.
-- Supabase Auth client integration for invited client accounts.
-- FastAPI foundation with Supabase Auth verification and organization-aware routes.
-- Database migration for organizations, memberships, services, client service trials, integration metadata, n8n deployments, OAuth attempts and usage.
-- Atomic service entitlement reservation, commit and release functions.
-- A local n8n-only Compose file that preserves the existing Docker volume by exact name.
+Batch 1 targets the first 10 customers. It uses one React/Vite frontend, one FastAPI control-plane API, Supabase PostgreSQL for Triggrr business data, and your existing self-hosted n8n Community instance.
 
-## Not yet enabled
-Google/Slack OAuth callbacks, native n8n credential injection, automatic workflow deployment, client self-signup, billing and VPS deployment are intentionally not enabled. The integrations page reports that connection setup is in progress. We must complete and test the OAuth-to-n8n credential proof of concept against n8n 2.19.5 before enabling it.
+## Important architecture decisions
 
-## Frontend setup
-1. Run npm install.
-2. Copy .env.example to .env.local.
-3. Set VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY.
-4. Set VITE_API_BASE_URL=http://localhost:8000.
-5. Run npm run dev.
+### Login and automation OAuth are separate
+- Triggrr account login uses Supabase Auth. Google sign-in grants identity information only: openid, email and profile.
+- Google automation connections use a second Google OAuth Web client owned by FastAPI. The customer separately approves Google Sheets or Gmail permissions.
+- FastAPI stores Google access and refresh tokens encrypted using TOKEN_ENCRYPTION_KEY. The encryption key is kept only in the backend environment.
+- n8n does not receive the customer's raw Google refresh token. It calls the Triggrr FastAPI token broker using a per-deployment workflow token.
+- The initial broker supports Google Sheets read/append and Gmail send. It does not provide arbitrary Google API access or Slack yet.
+- The UI enables Google Sheets and Gmail authorization. Slack is intentionally not shown as connected until Slack OAuth and broker actions are implemented.
 
-Never put a Supabase secret key in a VITE_ variable.
+This avoids depending on unverified injection of external refresh tokens into native n8n credentials. n8n uses HTTP Request nodes to call the broker.
 
-## Supabase setup
+### Tenant and workflow isolation
+- A signed-in portal user must be a member of an active Triggrr organization.
+- Only organization owners/admins can initiate app authorization.
+- FastAPI resolves the client organization from Supabase membership.
+- n8n workflows authenticate with a random token issued for one deployment. Supabase stores only its SHA-256 hash.
+- Internal workflow endpoints derive organization and service from that token. They do not accept a client-supplied organization ID.
+- Each workflow must reserve one execution unit before doing work, then commit on success or release on failure.
+
+## 1. Prepare the repository
+
+Use branch: batch-1/client-portal-foundation.
+
+Do not merge it to main until the checklist near the end passes.
+
+Frontend:
+- Node.js 18 or newer.
+- From the repository root run npm install.
+- Copy .env.example to .env.local.
+- Set VITE_SUPABASE_URL, VITE_SUPABASE_PUBLISHABLE_KEY and VITE_API_BASE_URL.
+- For local development use VITE_API_BASE_URL=http://localhost:8000.
+- Start Vite with npm run dev. The configured Vite port is 3000.
+
+Never add a Supabase secret key or any OAuth client secret to a VITE_ variable.
+
+## 2. Create and configure Supabase
+
 1. Create a Supabase project.
-2. Run supabase/migrations/202612150001_batch1_core.sql in SQL Editor.
-3. Invite a test user in Supabase Auth.
-4. Edit and run supabase/scripts/provision_client_template.sql to create the organization, owner membership and trial service.
-5. Add the password-reset URLs in Supabase Auth URL Configuration:
+2. In SQL Editor run, in this order:
+   - supabase/migrations/202612150001_batch1_core.sql
+   - supabase/migrations/202612160001_batch1_oauth_security.sql
+3. Confirm both queries complete without errors.
+4. In Auth settings configure the site URL and redirect allow-list:
+   - http://localhost:3000/portal
    - http://localhost:3000/portal/reset-password
+   - https://triggrrtech.com/portal
    - https://triggrrtech.com/portal/reset-password
+   - https://www.triggrrtech.com/portal
    - https://www.triggrrtech.com/portal/reset-password
+5. Enable Google as a Supabase Auth provider. Use the separate Google Web OAuth client created for Triggrr account sign-in (see section 3).
+6. Invite a test account through Supabase Auth. Run and review supabase/scripts/provision_client_template.sql after replacing its sample email, organization and trial values.
+7. For an invite-only launch, disable public sign-ups in Supabase Auth after confirming invited users can sign in. A session without an organization membership cannot access organization data, but disabling public sign-up reduces unwanted account creation.
 
-## Backend setup
-1. Create a Python virtual environment in backend.
-2. Install requirements.txt.
+The second migration adds encrypted integration-secret storage metadata, PKCE state fields, workflow-token hashes, audit logs and restricted table privileges.
+
+## 3. Configure Google Cloud — create TWO OAuth Web clients
+
+Use your existing Google Cloud project, but create two distinct Web OAuth client IDs. Do not reuse the automation OAuth client as the Supabase sign-in client.
+
+### A. Triggrr account sign-in client
+1. Configure Google Auth Platform branding, audience and data access.
+2. Add only the identity scopes needed for login: openid, email and profile.
+3. Create a Web application OAuth client.
+4. Add your site origins, including http://localhost:3000, https://triggrrtech.com and https://www.triggrrtech.com, as authorized JavaScript origins.
+5. In Supabase Dashboard → Authentication → Providers → Google, copy the callback URI Supabase displays.
+6. Add that exact callback URI as an authorized redirect URI in this Google client.
+7. Put this client ID and secret in the Supabase Google provider settings.
+
+### B. Triggrr automation client
+1. Create a second Web application OAuth client in the same Google Cloud project.
+2. For local testing, add this exact authorized redirect URI:
+   http://localhost:8000/oauth/google/callback
+3. Put this client ID and secret in backend/.env as GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET.
+4. Set GOOGLE_OAUTH_REDIRECT_URI to the exact redirect URI registered in Google Cloud.
+5. Add the required Google APIs (Google Sheets API and Gmail API) to the project.
+6. Configure the OAuth consent screen and test users. Before public use, complete any Google verification required for the scopes and publishing status you choose.
+
+The automation flow requests:
+- Google Sheets: https://www.googleapis.com/auth/spreadsheets
+- Gmail send-only: https://www.googleapis.com/auth/gmail.send
+- Gmail support inbox: https://www.googleapis.com/auth/gmail.readonly plus https://www.googleapis.com/auth/gmail.send
+- Identity to display the connected account: openid, email, profile
+
+The Sheets scope allows read/write access to the user's spreadsheets. The Gmail send connector requests send-only permission. AI Support Triage uses a separate Gmail support connector with read-only inbox access plus send permission; Gmail read-only is a restricted scope and can trigger additional Google verification/security requirements. The system does not request broad Gmail modify permission.
+
+Localhost OAuth is only suitable for testing on the same machine running FastAPI. A remote customer cannot send their browser to your laptop's localhost. Before the first external client connects an app, deploy FastAPI to a public HTTPS URL and register that exact public callback URI in the automation Google client.
+
+## 4. Configure FastAPI
+
+1. Create a Python virtual environment inside backend.
+2. Install backend/requirements.txt.
 3. Copy backend/.env.example to backend/.env.
-4. Set Supabase URL, publishable key, server-side secret key and a long random INTERNAL_API_KEY.
-5. Start the server from backend with uvicorn app.main:app --reload --port 8000.
+4. Set the Supabase URL, publishable key and server-side secret key.
+5. Generate a Fernet key:
+   python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+   Put the result in TOKEN_ENCRYPTION_KEY. Back it up securely. Losing it makes stored Google tokens undecryptable.
+6. Generate an admin key:
+   python -c "import secrets; print(secrets.token_urlsafe(48))"
+   Put it in TRIGGRR_ADMIN_API_KEY.
+7. Set the separate automation Google OAuth client ID, secret and callback URL.
+8. Set FRONTEND_URL and CORS_ORIGINS to the actual frontend origin(s).
+9. From the backend directory run:
+   uvicorn app.main:app --reload --port 8000
 
-The Supabase secret key is privileged and must remain on the server. The backend sends new sb_secret keys in apikey, not Authorization Bearer. It also supports a legacy service_role JWT key.
+Check http://localhost:8000/health. In development, interactive API docs are at /docs.
 
-## Local n8n Compose migration
-The standalone file infra/n8n/docker-compose.yml only manages n8n. It binds to 127.0.0.1:5678 and uses the existing external volume python_projects_n8n_data. It does not manage your other Docker services.
+The Supabase secret key must exist only in the backend environment. Supabase secret keys bypass RLS, so FastAPI must perform its own user/organization authorization checks. Do not expose it in the frontend, n8n workflows or GitHub.
 
-Before replacing your running container:
-1. Back up the named volume.
-2. Check whether N8N_ENCRYPTION_KEY is explicitly set on the current container. If it is, preserve the exact value in a local untracked .env and pass it through Compose. Do not reveal the value in chat or Git.
-3. Stop and remove only the current n8n container (do not remove the volume).
-4. Start the new Compose service.
-5. Verify existing workflows and credentials.
+Rate limiting uses local in-memory storage by default. When running more than one FastAPI instance, set RATE_LIMIT_STORAGE_URI to a shared Redis URL so limits are shared between instances.
 
-PowerShell backup command (run from the folder containing docker-compose.yml):
+## 5. Test client login and Google sign-in
+
+1. Add the Supabase URL and publishable key to the frontend .env.local.
+2. Ensure the invited test user exists and is a member of an active organization.
+3. Open /portal/login.
+4. Test email/password sign-in.
+5. Test Continue with Google.
+6. Confirm an unassigned account receives an authorization error from the API rather than seeing another organization's information.
+7. Test password reset using the redirect allow-list above.
+
+Supabase's Google sign-in client is not the same OAuth client used for Google Sheets/Gmail authorization.
+
+## 6. Test Google application authorization
+
+1. Run the frontend locally and FastAPI locally on the same computer.
+2. Open /portal/integrations while signed in as an organization owner/admin.
+3. Choose an active service that supports the requested integration.
+4. Click Connect Google.
+5. Approve the requested scope in Google's consent screen.
+6. Confirm the browser returns to the Integrations page and the correct account displays as Connected.
+7. In Supabase, verify the integration connection row exists and the token row in integration_secrets contains encrypted ciphertext, not a raw token.
+8. Never print or copy access/refresh tokens into chat, GitHub, n8n node JSON or browser logs.
+
+Test both Google Sheets and Gmail separately. When tokens are revoked, broker calls should fail closed and the connection must be reauthorized.
+
+## 7. Provision one n8n workflow for a client
+
+The first 10 deployments are intentionally manual. Do not share the n8n editor with customers.
+
+1. In n8n, duplicate the approved master workflow for the client.
+2. Activate the duplicated workflow and note its n8n workflow ID.
+3. From a trusted admin machine, call POST /admin/deployments using X-Triggrr-Admin-Key. The JSON body contains the Supabase organization ID, client_service ID and n8n workflow ID.
+4. The API returns a random workflow_token one time. Store it immediately in an n8n Header Auth credential:
+   - Header name: X-Triggrr-Workflow-Token
+   - Header value: the returned token
+5. Attach that credential to the client's HTTP Request nodes. Never place the raw token directly in a workflow node parameter or client-visible UI.
+6. If the token is lost, call the deployment provisioning endpoint again for the same client_service and workflow ID. This rotates/replaces the token; update the n8n credential immediately because the old token stops working.
+
+The admin endpoint is protected by the separate TRIGGRR_ADMIN_API_KEY. Never call it from the browser.
+
+## 8. Add the entitlement gate to each client workflow
+
+At the beginning of every externally triggered or scheduled client workflow:
+
+1. HTTP Request node:
+   - POST /internal/executions/authorize
+   - Header Auth credential for that deployment
+   - JSON body: idempotency_key must be a unique value for the execution, at least 8 characters.
+   - Use a unique value such as workflow ID + execution ID + timestamp.
+2. IF node: continue only when response allowed is true.
+3. Store the returned reservation_id.
+4. For Google Sheets/Gmail actions, call the broker endpoints below. Include reservation_id and the integration connection ID from the client's Integrations page.
+5. On successful completion, POST /internal/executions/commit with the reservation_id.
+6. On an error path, POST /internal/executions/release with the reservation_id.
+7. If authorization returns false, stop processing and route an internal notification to Triggrr.
+
+Broker actions available in this initial version:
+- POST /internal/google/sheets/read
+- POST /internal/google/sheets/append
+- POST /internal/google/gmail/list (Gmail support connector only)
+- POST /internal/google/gmail/get (Gmail support connector only)
+- POST /internal/google/gmail/send
+
+Every broker request also requires the deployment's Header Auth credential and the same reservation_id. The API verifies that the reservation and Google connection belong to the deployment's organization and service. Do not pass an organization ID from the workflow.
+
+This first version intentionally uses FastAPI as the Google API broker. Gmail list/get uses the support-only read scope; Gmail send supports both send-only and support connections. The broker does not request broad Gmail modify permission. It does not create native Gmail/Sheets OAuth credentials in n8n. That keeps customer refresh tokens outside n8n and avoids relying on undocumented credential injection. Add more provider actions as explicit, narrow broker endpoints.
+
+## 9. Local n8n Docker configuration
+
+infra/n8n/docker-compose.yml uses the exact existing external volume: python_projects_n8n_data.
+
+It binds n8n to 127.0.0.1:5678, so it remains local-only. Before replacing the current container:
+1. Back up the volume.
+2. Check whether the existing container explicitly sets N8N_ENCRYPTION_KEY.
+3. If that environment variable exists, preserve the exact value in a local untracked Compose .env or override. Do not invent a new key.
+4. Stop/remove only the existing n8n container, never the volume.
+5. Start the new Compose configuration and verify all old workflows and credentials.
+
+PowerShell volume backup, run from the folder containing the Compose file:
 docker run --rm -v python_projects_n8n_data:/data -v "$($PWD.Path):/backup" alpine sh -c "tar -czf /backup/n8n_data_backup.tar.gz -C /data ."
 
-Check whether an environment override exists without displaying its value:
+Check whether an environment override exists without showing its value:
 docker inspect n8n --format "{{range .Config.Env}}{{println .}}{{end}}" | Select-String '^N8N_ENCRYPTION_KEY='
 
-Only after backup and key inspection:
+Only after the backup and key check:
 - docker stop n8n
 - docker rm n8n
 - docker compose up -d
-- Confirm http://localhost:5678 loads and existing credentials still work.
+- Check docker ps and open http://localhost:5678.
 
-Never use docker compose down -v, docker volume rm, or docker rm -v. Keep the backup until verification is complete.
+Never use docker compose down -v, docker volume rm, or docker rm -v. Keep the backup until workflows and credentials have been verified.
 
-## Production note
-The local Compose file intentionally binds only to localhost. For Google OAuth callbacks and external client webhooks, move FastAPI and n8n to a VPS with HTTPS before inviting real clients. Update N8N_HOST, N8N_EDITOR_BASE_URL and WEBHOOK_URL for the actual public hostname then; do not use localhost URLs in production.
+## 10. Before public launch
+
+- Deploy FastAPI to a VPS or managed host with HTTPS. Set the public GOOGLE_OAUTH_REDIRECT_URI and update the Google automation OAuth client.
+- Keep the n8n editor private. Expose only intended webhook URLs; do not expose port 5678 publicly.
+- Put FastAPI and n8n on a private Docker network on the VPS. Do not use localhost between two separate containers; use the private service name/network.
+- Set frontend VITE_API_BASE_URL to the public FastAPI HTTPS URL and add that domain to Vercel's Content-Security-Policy connect-src.
+- Use Redis for rate-limit storage if multiple FastAPI instances are deployed.
+- Run the n8n security audit: docker exec -it n8n n8n audit.
+- Rotate any credentials or database password previously committed to Git history.
+- Configure database backups and test a restore.
+- Add a privacy policy, terms, client agreement and data-processing terms.
+- Test cross-tenant access, revoked Google access, trial expiry, usage-limit exhaustion, duplicate requests and failed-workflow release paths.
+- Review the current n8n license for the exact customer-facing product model before allowing clients to configure workflows.
+
+## Completion criteria
+
+Batch 1 is not production-ready merely because the portal renders. It is ready for the first client only after:
+- Frontend build passes.
+- Both Supabase migrations run successfully.
+- Password and Google sign-in work for an invited account.
+- A separate Google Sheets authorization works and refreshes after access-token expiry.
+- Gmail send works with the approved test account.
+- One deployment token can only access one client's deployment.
+- Trial/usage authorization blocks expired, suspended and exhausted services.
+- Successful executions commit usage; failed executions release reservations.
+- The local n8n volume and existing credentials remain intact.
+- VPS, TLS, backups, monitoring, Google verification and privacy/legal launch tasks are completed.

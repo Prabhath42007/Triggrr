@@ -26,7 +26,6 @@ async def get_current_user(
         "Authorization": "Bearer " + credentials.credentials,
     }
     url = settings.supabase_url.rstrip("/") + "/auth/v1/user"
-
     async with httpx.AsyncClient(timeout=12.0) as client:
         response = await client.get(url, headers=headers)
 
@@ -34,7 +33,6 @@ async def get_current_user(
         raise HTTPException(status_code=401, detail="Your session is invalid or expired.")
     if response.is_error:
         raise HTTPException(status_code=502, detail="Could not verify your Triggrr session.")
-
     user = response.json()
     if not user.get("id"):
         raise HTTPException(status_code=401, detail="The authentication provider returned an invalid user.")
@@ -55,11 +53,7 @@ async def get_current_organization(
         limit=50,
     )
     if organization_id:
-        memberships = [
-            item for item in memberships
-            if item.get("organization_id") == str(organization_id)
-        ]
-
+        memberships = [row for row in memberships if row.get("organization_id") == str(organization_id)]
     if not memberships:
         raise HTTPException(status_code=403, detail="This account is not assigned to a Triggrr organization.")
 
@@ -75,9 +69,12 @@ async def get_current_organization(
     )
     if not organizations:
         raise HTTPException(status_code=403, detail="This organization is not active.")
+    return {"organization": organizations[0], "role": selected.get("role", "member"), "user": user}
 
-    return {
-        "organization": organizations[0],
-        "role": selected.get("role", "member"),
-        "user": user,
-    }
+
+async def require_org_admin(
+    context: dict[str, Any] = Depends(get_current_organization),
+) -> dict[str, Any]:
+    if context["role"] not in {"owner", "admin"}:
+        raise HTTPException(status_code=403, detail="Organization administrator access is required.")
+    return context
