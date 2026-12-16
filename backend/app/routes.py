@@ -604,6 +604,9 @@ async def _integration_access(
     reservation_id: UUID,
 ) -> tuple[dict[str, Any], str]:
     await _get_reservation_for_deployment(reservation_id, deployment)
+    service_slug = deployment["client_service"]["service"]["slug"]
+    if required_provider not in SERVICE_INTEGRATIONS.get(service_slug, set()):
+        raise HTTPException(status_code=403, detail="This Google integration is not enabled for the workflow service.")
     connections = await select_rows(
         "integration_connections",
         {
