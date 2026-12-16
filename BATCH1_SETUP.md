@@ -121,7 +121,7 @@ Check http://localhost:8000/health. In development, interactive API docs are at 
 
 The Supabase secret key must exist only in the backend environment. Supabase secret keys bypass RLS, so FastAPI must perform its own user/organization authorization checks. Do not expose it in the frontend, n8n workflows or GitHub.
 
-Rate limiting uses local in-memory storage by default. When running more than one FastAPI instance, set RATE_LIMIT_STORAGE_URI to a shared Redis URL so limits are shared between instances.
+Rate limiting uses local in-memory storage by default. When running more than one FastAPI instance, set RATE_LIMIT_STORAGE_URI to a shared Redis URL so limits are shared between instances. For Batch 1, run a single FastAPI worker/process: the Slack refresh-token lock is process-local so simultaneous Slack refreshes are serialized. Before using multiple workers or API replicas, move this lock to a shared Redis lock or database lease as well.
 
 ## 5. Test client login and Google sign-in
 

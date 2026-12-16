@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import secrets
 from datetime import datetime, timezone
@@ -46,6 +47,11 @@ admin_router = APIRouter(prefix="/admin", tags=["Triggrr admin"])
 
 GOOGLE_API = "https://sheets.googleapis.com/v4"
 GMAIL_API = "https://gmail.googleapis.com/gmail/v1"
+
+# Slack refresh tokens are single-use when token rotation is enabled.
+# Batch 1 runs one FastAPI worker; this lock prevents concurrent refreshes
+# for the same workspace inside that process.
+_SLACK_REFRESH_LOCKS: dict[str, asyncio.Lock] = {}
 
 
 def _now_iso() -> str:
@@ -900,52 +906,57 @@ async def _slack_access(
     if "chat:write" not in (connection.get("granted_scopes") or []):
         raise HTTPException(status_code=403, detail="The Slack installation has not granted chat:write.")
 
-    secrets_rows = await select_rows(
-        "integration_secrets",
-        {
-            "select": "access_token_ciphertext,refresh_token_ciphertext,access_token_expires_at",
-            "integration_connection_id": "eq." + str(connection_id),
-        },
-        limit=1,
-    )
-    if not secrets_rows:
-        raise HTTPException(status_code=409, detail="Slack credentials are unavailable. Reconnect the workspace.")
-
-    secret_row = secrets_rows[0]
-    from datetime import timedelta
-    expires_at = datetime.fromisoformat(secret_row["access_token_expires_at"].replace("Z", "+00:00"))
-    if expires_at <= datetime.now(timezone.utc) + timedelta(minutes=2):
-        refresh_token = decrypt_secret(secret_row.get("refresh_token_ciphertext"))
-        if not refresh_token:
-            await patch_rows(
-                "integration_connections",
-                {"id": "eq." + str(connection_id)},
-                {"status": "reauthorization_required", "updated_at": _now_iso()},
-            )
-            raise HTTPException(status_code=409, detail="Slack authorization expired. Reconnect the workspace.")
-        try:
-            refreshed = await refresh_slack_token(refresh_token)
-        except HTTPException:
-            await patch_rows(
-                "integration_connections",
-                {"id": "eq." + str(connection_id)},
-                {"status": "reauthorization_required", "updated_at": _now_iso()},
-            )
-            raise
-        access_token = refreshed["access_token"]
-        new_refresh = refreshed.get("refresh_token") or refresh_token
-        await patch_rows(
+    lock = _SLACK_REFRESH_LOCKS.setdefault(str(connection_id), asyncio.Lock())
+    async with lock:
+        # Re-read after acquiring the lock: another request may already have
+        # refreshed and rotated the one-time Slack refresh token.
+        secrets_rows = await select_rows(
             "integration_secrets",
-            {"integration_connection_id": "eq." + str(connection_id)},
             {
-                "access_token_ciphertext": encrypt_secret(access_token),
-                "refresh_token_ciphertext": encrypt_secret(new_refresh),
-                "access_token_expires_at": slack_expiry(refreshed).isoformat(),
-                "updated_at": _now_iso(),
+                "select": "access_token_ciphertext,refresh_token_ciphertext,access_token_expires_at",
+                "integration_connection_id": "eq." + str(connection_id),
             },
+            limit=1,
         )
-    else:
-        access_token = decrypt_secret(secret_row.get("access_token_ciphertext"))
+        if not secrets_rows:
+            raise HTTPException(status_code=409, detail="Slack credentials are unavailable. Reconnect the workspace.")
+
+        secret_row = secrets_rows[0]
+        from datetime import timedelta
+        expires_at = datetime.fromisoformat(secret_row["access_token_expires_at"].replace("Z", "+00:00"))
+        if expires_at <= datetime.now(timezone.utc) + timedelta(minutes=2):
+            refresh_token = decrypt_secret(secret_row.get("refresh_token_ciphertext"))
+            if not refresh_token:
+                await patch_rows(
+                    "integration_connections",
+                    {"id": "eq." + str(connection_id)},
+                    {"status": "reauthorization_required", "updated_at": _now_iso()},
+                )
+                raise HTTPException(status_code=409, detail="Slack authorization expired. Reconnect the workspace.")
+            try:
+                refreshed = await refresh_slack_token(refresh_token)
+            except HTTPException:
+                await patch_rows(
+                    "integration_connections",
+                    {"id": "eq." + str(connection_id)},
+                    {"status": "reauthorization_required", "updated_at": _now_iso()},
+                )
+                raise
+            access_token = refreshed["access_token"]
+            new_refresh = refreshed.get("refresh_token") or refresh_token
+            await patch_rows(
+                "integration_secrets",
+                {"integration_connection_id": "eq." + str(connection_id)},
+                {
+                    "access_token_ciphertext": encrypt_secret(access_token),
+                    "refresh_token_ciphertext": encrypt_secret(new_refresh),
+                    "access_token_expires_at": slack_expiry(refreshed).isoformat(),
+                    "updated_at": _now_iso(),
+                },
+            )
+        else:
+            access_token = decrypt_secret(secret_row.get("access_token_ciphertext"))
+
     if not access_token:
         raise HTTPException(status_code=409, detail="Slack access token is unavailable. Reconnect the workspace.")
     return connection, access_token
