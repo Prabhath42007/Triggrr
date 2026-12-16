@@ -95,8 +95,9 @@ Localhost OAuth is only suitable for testing on the same machine running FastAPI
 2. Add the redirect URL http://localhost:8000/oauth/slack/callback for local testing. Before external client use, replace it with the public HTTPS FastAPI callback URL.
 3. Add the bot token scope chat:write only. Do not add channel history, user list or other scopes for this initial integration.
 4. Install the app to your test workspace and copy its Client ID and Client Secret into backend/.env as SLACK_CLIENT_ID and SLACK_CLIENT_SECRET.
-5. Enable token rotation in the Slack app. The backend persists encrypted refresh tokens and rotates them when the access token approaches expiry.
-6. A workspace admin connects Slack from the Triggrr portal. The Slack bot must be invited into the destination channel before it can post there.
+5. For customer workspaces, open Settings → Manage Distribution and enable unlisted public distribution after completing Slack's checklist. External installations require a public HTTPS redirect URL. Marketplace listing is separate and not required for an unlisted pilot.
+6. Enable token rotation in the Slack app. The backend stores access/refresh tokens encrypted and refreshes them before expiry. Batch 1 must run one FastAPI worker because its refresh lock is process-local.
+7. A workspace admin connects Slack from the Triggrr portal. The Slack bot must be invited into the destination channel before it can post there.
 
 The first Slack broker action sends a message to a channel ID supplied in the workflow. It does not read channels or users. Slack's chat.postMessage requires chat:write; the bot must be a member of the channel to post there. In the workflow, add an HTTP Request node to POST /internal/slack/chat/post with the deployment Header Auth credential and JSON body containing connection_id, reservation_id, channel_id and text. See Slack's official docs: https://docs.slack.dev/reference/methods/chat.postMessage/ and https://docs.slack.dev/authentication/using-token-rotation/.
 
