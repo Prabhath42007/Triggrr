@@ -174,7 +174,7 @@ export default function PortalIntegrations() {
 
                 {linked.map((item) => (
                   <div key={item.id} className="mt-4 flex items-center justify-between gap-2 rounded-xl border border-white/[0.06] bg-white/[0.025] px-3 py-3">
-                    <div className="min-w-0"><p className="truncate text-sm font-semibold text-slate-200">{item.account_label || item.account_email || "Connected account"}</p><p className="mt-1 text-[11px] text-slate-500">{item.status === "connected" ? "Authorization active" : "Reconnect required"}</p></div>
+                    <div className="min-w-0"><p className="truncate text-sm font-semibold text-slate-200">{item.account_label || item.account_email || "Connected account"}</p><p className="mt-1 text-[11px] text-slate-500">{item.status === "connected" ? "Authorization active" : "Reconnect required"}</p><p className="mt-1 break-all font-mono text-[9px] text-slate-600">Connection ID: {item.id}</p></div>
                     <div className="flex items-center gap-2">
                       <span className="text-[10px] font-semibold uppercase text-slate-500">{item.status}</span>
                       {item.status === "connected" && <button type="button" disabled={Boolean(disconnecting)} onClick={() => disconnect(item)} className="text-[11px] font-semibold text-red-300 hover:text-red-200 disabled:opacity-40">{disconnecting === item.id ? "Removing…" : "Disconnect"}</button>}
