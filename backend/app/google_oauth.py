@@ -120,6 +120,8 @@ async def fetch_google_account(access_token: str) -> dict:
     account = response.json()
     if not account.get("email"):
         raise HTTPException(status_code=400, detail="Google did not return an account email.")
+    if account.get("email_verified") is False:
+        raise HTTPException(status_code=403, detail="The Google account email is not verified.")
     return account
 
 

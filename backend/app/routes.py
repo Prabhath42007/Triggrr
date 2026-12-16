@@ -259,6 +259,17 @@ async def google_oauth_callback(
     )
     if not membership:
         return RedirectResponse(frontend + "/portal/integrations?oauth=error", status_code=303)
+    active_org = await select_rows(
+        "organizations",
+        {
+            "select": "id",
+            "id": "eq." + attempt["organization_id"],
+            "status": "eq.active",
+        },
+        limit=1,
+    )
+    if not active_org:
+        return RedirectResponse(frontend + "/portal/integrations?oauth=error", status_code=303)
     expiry = datetime.fromisoformat(attempt["expires_at"].replace("Z", "+00:00"))
     if expiry <= datetime.now(timezone.utc):
         return RedirectResponse(frontend + "/portal/integrations?oauth=error", status_code=303)
@@ -452,10 +463,17 @@ async def _require_admin_key(
 
 @admin_router.post("/deployments", dependencies=[Depends(_require_admin_key)])
 async def provision_workflow_deployment(body: WorkflowProvisionRequest):
+    organizations = await select_rows(
+        "organizations",
+        {"select": "id", "id": "eq." + str(body.organization_id), "status": "eq.active"},
+        limit=1,
+    )
+    if not organizations:
+        raise HTTPException(status_code=404, detail="Active client organization was not found.")
     services = await select_rows(
         "client_services",
         {
-            "select": "id,organization_id,status,service:services(slug,name)",
+            "select": "id,organization_id,status,trial_ends_at,service:services(slug,name)",
             "id": "eq." + str(body.client_service_id),
             "organization_id": "eq." + str(body.organization_id),
         },
@@ -465,6 +483,10 @@ async def provision_workflow_deployment(body: WorkflowProvisionRequest):
         raise HTTPException(status_code=404, detail="Client service assignment was not found.")
     if services[0]["status"] not in {"active", "trialing"}:
         raise HTTPException(status_code=409, detail="The client service is not active.")
+    if services[0]["status"] == "trialing":
+        trial_end = services[0].get("trial_ends_at")
+        if not trial_end or datetime.fromisoformat(trial_end.replace("Z", "+00:00")) <= datetime.now(timezone.utc):
+            raise HTTPException(status_code=409, detail="The client service trial has expired.")
 
     workflow_token = secrets.token_urlsafe(48)
     existing = await select_rows(

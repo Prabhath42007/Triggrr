@@ -136,7 +136,7 @@ Supabase's Google sign-in client is not the same OAuth client used for Google Sh
 7. In Supabase, verify the integration connection row exists and the token row in integration_secrets contains encrypted ciphertext, not a raw token.
 8. Never print or copy access/refresh tokens into chat, GitHub, n8n node JSON or browser logs.
 
-Test both Google Sheets and Gmail separately. When tokens are revoked, broker calls should fail closed and the connection must be reauthorized.
+Test Google Sheets, Gmail send-only and Gmail support-inbox connections separately. Test the Disconnect action. It removes Triggrr's encrypted token record and attempts Google-side revocation; if Google revocation cannot be confirmed, the local connection is still disabled and the account owner should remove Triggrr from their Google Account permissions.
 
 ## 7. Provision one n8n workflow for a client
 
@@ -176,9 +176,9 @@ Broker actions available in this initial version:
 - POST /internal/google/gmail/get (Gmail support connector only)
 - POST /internal/google/gmail/send
 
-Every broker request also requires the deployment's Header Auth credential and the same reservation_id. The API verifies that the reservation and Google connection belong to the deployment's organization and service. Do not pass an organization ID from the workflow.
+Every broker request also requires the deployment's Header Auth credential and the same reservation_id. The Gmail send request also includes integration_kind set to gmail_send or gmail_support. Gmail list/get require the gmail_support connection. The API verifies that the reservation and Google connection belong to the deployment's organization and service. Do not pass an organization ID from the workflow. Reservations expire after two hours; a later authorize request reclaims stale reservations.
 
-This first version intentionally uses FastAPI as the Google API broker. Gmail list/get uses the support-only read scope; Gmail send supports both send-only and support connections. The broker does not request broad Gmail modify permission. It does not create native Gmail/Sheets OAuth credentials in n8n. That keeps customer refresh tokens outside n8n and avoids relying on undocumented credential injection. Add more provider actions as explicit, narrow broker endpoints.
+This first version intentionally uses FastAPI as the Google API broker. Gmail list/get uses the support-only read scope; Gmail send supports both send-only and support connections. The broker does not request broad Gmail modify permission. It does not create native Gmail/Sheets OAuth credentials in n8n. That keeps customer refresh tokens outside n8n and avoids relying on undocumented credential injection. Add more provider actions as explicit, narrow broker endpoints. Slack OAuth and Slack broker operations are not included in this implementation.
 
 ## 9. Local n8n Docker configuration
 
