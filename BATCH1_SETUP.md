@@ -35,6 +35,7 @@ Frontend:
 - Set VITE_SUPABASE_URL, VITE_SUPABASE_PUBLISHABLE_KEY and VITE_API_BASE_URL.
 - For local development use VITE_API_BASE_URL=http://localhost:8000.
 - Start Vite with npm run dev. The configured Vite port is 3000.
+- Important on Windows/Docker Desktop: the browser uses http://localhost:8000, but an n8n container calling a FastAPI process running on Windows must use http://host.docker.internal:8000 in its HTTP Request nodes. localhost inside the n8n container points back to the n8n container itself.
 
 Never add a Supabase secret key or any OAuth client secret to a VITE_ variable.
 
@@ -169,7 +170,7 @@ The admin endpoint is protected by the separate TRIGGRR_ADMIN_API_KEY. Never cal
 At the beginning of every externally triggered or scheduled client workflow:
 
 1. HTTP Request node:
-   - POST /internal/executions/authorize
+   - POST http://host.docker.internal:8000/internal/executions/authorize while FastAPI runs on the Windows host. Replace the base URL with the VPS/private API service URL after migration.
    - Header Auth credential for that deployment
    - JSON body: idempotency_key must be a unique value for the execution, at least 8 characters.
    - Use a unique value such as workflow ID + execution ID + timestamp.
