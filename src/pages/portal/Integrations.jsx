@@ -185,6 +185,7 @@ export default function PortalIntegrations() {
                 <label className="mt-5 block">
                   <span className="mb-2 block text-xs font-semibold text-slate-400">Use with service</span>
                   <select
+                    title="Choose which active Triggrr service will use this application connection"
                     value={currentSelection}
                     disabled={!permittedServices.length || connecting === provider.id}
                     onChange={(event) => setSelected((old) => ({ ...old, [provider.id]: event.target.value }))}
