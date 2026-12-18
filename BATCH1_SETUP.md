@@ -48,11 +48,8 @@ Never add a Supabase secret key or any OAuth client secret to a VITE_ variable.
 3. Confirm both queries complete without errors.
 4. In Auth settings configure the site URL and redirect allow-list:
    - http://localhost:3000/portal
-   - http://localhost:3000/portal/reset-password
    - https://triggrrtech.com/portal
-   - https://triggrrtech.com/portal/reset-password
    - https://www.triggrrtech.com/portal
-   - https://www.triggrrtech.com/portal/reset-password
 5. Enable Google as a Supabase Auth provider. Use the separate Google Web OAuth client created for Triggrr account sign-in (see section 3).
 6. Invite a test account through Supabase Auth. Run and review supabase/scripts/provision_client_template.sql after replacing its sample email, organization and trial values.
 7. For an invite-only launch, disable public sign-ups in Supabase Auth after confirming invited users can sign in. A session without an organization membership cannot access organization data, but disabling public sign-up reduces unwanted account creation.
@@ -132,13 +129,13 @@ Rate limiting uses local in-memory storage by default. When running more than on
 1. Add the Supabase URL and publishable key to the frontend .env.local.
 2. Ensure the invited test user exists and is a member of an active organization.
 3. Open /portal/login.
-4. Test email/password sign-in.
-   - Google sign-in and email/password sign-in are separate Supabase methods. A user created by Google OAuth may not have a Supabase password set, even if that Google account has a password.
-   - For a Google-only test account, enter its email on /portal/login and click Forgot password?; open the email link in the same browser; set a Triggrr password on /portal/reset-password; then test email/password sign-in with that new password.
-   - If email/password still fails, check that the Email provider is enabled in Supabase Auth and inspect the actual Supabase Auth error in the browser Network response. Do not use the Google account password as the Triggrr password unless you explicitly set them to the same value.
+4. Test email/password sign-in using an invited test account that already has a password configured in Supabase Auth.
+   - Google sign-in and email/password sign-in are separate Supabase methods. A user created through Google OAuth may not have a Supabase password, even if the Google account itself has one.
+   - Google-only accounts should use Continue with Google. Do not ask users to enter their Google account password into the email/password form.
+   - Self-service password reset is intentionally disabled in this version. Do not direct customers to reset-password emails. Handle account recovery through a controlled support/admin process after verifying the account owner.
 5. Test Continue with Google.
 6. Confirm an unassigned account receives an authorization error from the API rather than seeing another organization's information.
-7. Test password reset using the redirect allow-list above.
+7. Confirm that the "New to Triggrr? Request a workspace" link opens the existing onboarding form. Public self-registration is not enabled; Triggrr creates and provisions client accounts during onboarding.
 
 Supabase's Google sign-in client is not the same OAuth client used for Google Sheets/Gmail authorization.
 
