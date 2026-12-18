@@ -71,6 +71,8 @@ Use your existing Google Cloud project, but create two distinct Web OAuth client
 5. In Supabase Dashboard → Authentication → Providers → Google, copy the callback URI Supabase displays.
 6. Add that exact callback URI as an authorized redirect URI in this Google client.
 7. Put this client ID and secret in the Supabase Google provider settings.
+8. In Google Auth Platform → Branding, set the app name to Triggrr, upload the existing public/logo.png asset as the app logo, set a monitored support email, and add https://triggrrtech.com as the application homepage. Add your owned domain to Authorized domains and provide your Privacy Policy and Terms of Service URLs before production verification. Google controls what appears on its consent screen; this cannot be renamed from the React app. The app name/logo may require Google brand verification to appear for external production users.
+9. Supabase's default Auth domain is why the Google screen currently says <project-ref>.supabase.co. To show a branded host such as auth.triggrrtech.com, configure a Supabase Custom Domain (paid add-on), add its callback URL to the Google OAuth client, and only then activate/use it. Keep the existing Supabase callback registered during the change.
 
 ### B. Triggrr automation client
 1. Create a second Web application OAuth client in the same Google Cloud project.
@@ -131,6 +133,9 @@ Rate limiting uses local in-memory storage by default. When running more than on
 2. Ensure the invited test user exists and is a member of an active organization.
 3. Open /portal/login.
 4. Test email/password sign-in.
+   - Google sign-in and email/password sign-in are separate Supabase methods. A user created by Google OAuth may not have a Supabase password set, even if that Google account has a password.
+   - For a Google-only test account, enter its email on /portal/login and click Forgot password?; open the email link in the same browser; set a Triggrr password on /portal/reset-password; then test email/password sign-in with that new password.
+   - If email/password still fails, check that the Email provider is enabled in Supabase Auth and inspect the actual Supabase Auth error in the browser Network response. Do not use the Google account password as the Triggrr password unless you explicitly set them to the same value.
 5. Test Continue with Google.
 6. Confirm an unassigned account receives an authorization error from the API rather than seeing another organization's information.
 7. Test password reset using the redirect allow-list above.
