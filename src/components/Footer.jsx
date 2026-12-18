@@ -76,7 +76,8 @@ export default function Footer() {
             <Link to="/" className="flex items-center gap-2.5 w-fit">
               <img
                 src="/logo.png"
-                alt=""
+                alt="Triggrr logo"
+                title="Triggrr home"
                 className="h-9 w-9 object-contain"
                 aria-hidden="true"
               />
