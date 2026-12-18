@@ -16,7 +16,6 @@ const Services = lazy(() => import("@/pages/Services"));
 const Contact = lazy(() => import("@/pages/Contact"));
 const NotFound = lazy(() => import("@/pages/NotFound"));
 const PortalLogin = lazy(() => import("@/pages/portal/Login"));
-const PortalResetPassword = lazy(() => import("@/pages/portal/ResetPassword"));
 const PortalDashboard = lazy(() => import("@/pages/portal/Dashboard"));
 const PortalServices = lazy(() => import("@/pages/portal/Services"));
 const PortalIntegrations = lazy(() => import("@/pages/portal/Integrations"));
@@ -83,7 +82,6 @@ export default function App() {
             <Route path="get-started" element={<Contact />} />
           </Route>
           <Route path="/portal/login" element={<PortalAuthRoute><PortalLogin /></PortalAuthRoute>} />
-          <Route path="/portal/reset-password" element={<PortalAuthRoute><PortalResetPassword /></PortalAuthRoute>} />
           <Route path="/portal" element={<PortalLayoutRoute />}>
             <Route index element={<PortalDashboard />} />
             <Route path="services" element={<PortalServices />} />
