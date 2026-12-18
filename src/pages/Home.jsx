@@ -99,6 +99,14 @@ export default function Home() {
  
         {/* Purple radial glow from top-center */}
         <div className="hero-gradient absolute inset-0 pointer-events-none" aria-hidden="true" />
+
+        {/* Existing public/og-image.png banner, shown without modifying the asset. */}
+        <img
+          src="/og-image.png"
+          alt=""
+          aria-hidden="true"
+          className="pointer-events-none absolute left-1/2 top-5 w-[min(900px,95vw)] -translate-x-1/2 select-none opacity-[0.09] mix-blend-screen"
+        />
  
         {/* Decorative soft blobs */}
         <div
