@@ -49,18 +49,6 @@ export function PortalAuthProvider({ children }) {
     return await supabase.auth.signOut();
   }, []);
 
-  const resetPassword = useCallback(async (email) => {
-    if (!supabase) return { error: new Error("Supabase is not configured.") };
-    return await supabase.auth.resetPasswordForEmail(email, {
-      redirectTo: window.location.origin + "/portal/reset-password",
-    });
-  }, []);
-
-  const updatePassword = useCallback(async (password) => {
-    if (!supabase) return { error: new Error("Supabase is not configured.") };
-    return await supabase.auth.updateUser({ password });
-  }, []);
-
   const value = useMemo(() => ({
     session,
     user: session?.user || null,
@@ -69,9 +57,7 @@ export function PortalAuthProvider({ children }) {
     signIn,
     signInWithGoogle,
     signOut,
-    resetPassword,
-    updatePassword,
-  }), [session, loading, signIn, signInWithGoogle, signOut, resetPassword, updatePassword]);
+  }), [session, loading, signIn, signInWithGoogle, signOut]);
 
   return <PortalAuthContext.Provider value={value}>{children}</PortalAuthContext.Provider>;
 }
