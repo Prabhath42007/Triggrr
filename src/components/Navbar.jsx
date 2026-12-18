@@ -67,7 +67,8 @@ export default function Navbar() {
           >
             <img
               src="/logo.png"
-              alt=""
+              alt="Triggrr logo"
+              title="Triggrr home"
               className="h-8 w-8 object-contain"
               aria-hidden="true"
             />
