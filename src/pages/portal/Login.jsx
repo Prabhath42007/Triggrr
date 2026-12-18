@@ -6,24 +6,23 @@ import PortalIcon from "@/components/portal/PortalIcon";
 function getSignInErrorMessage(error) {
   const message = error?.message || "";
   if (/invalid login credentials/i.test(message)) {
-    return "Email or password is incorrect. If you normally sign in with Google, your Google password is not automatically a Triggrr password. Use “Forgot password?” to set a password for email sign-in.";
+    return "Email or password is incorrect. Check your details or continue with Google.";
   }
   if (/email not confirmed/i.test(message)) {
-    return "Confirm your email address using the link Supabase sent before signing in with email and password.";
+    return "Your email address is not verified. Contact Triggrr support for assistance.";
   }
   if (/too many requests/i.test(message)) {
-    return "Too many sign-in attempts. Wait a few minutes before trying again.";
+    return "Too many attempts. Please wait and try again.";
   }
-  return message || "Email sign-in could not be completed. Try again.";
+  return "Unable to sign in. Please try again.";
 }
 
 export default function PortalLogin() {
-  const { session, configured, signIn, signInWithGoogle, resetPassword } = usePortalAuth();
+  const { session, configured, signIn, signInWithGoogle } = usePortalAuth();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
 
   if (session) return <Navigate to="/portal" replace />;
@@ -31,13 +30,12 @@ export default function PortalLogin() {
   async function handleSubmit(event) {
     event.preventDefault();
     setError("");
-    setNotice("");
     setBusy(true);
     try {
       const result = await signIn(email.trim(), password);
       if (result.error) setError(getSignInErrorMessage(result.error));
-    } catch (err) {
-      setError(getSignInErrorMessage(err));
+    } catch {
+      setError("Unable to sign in. Please try again.");
     } finally {
       setBusy(false);
     }
@@ -45,39 +43,16 @@ export default function PortalLogin() {
 
   async function handleGoogleSignIn() {
     setError("");
-    setNotice("");
     setBusy(true);
     try {
       const result = await signInWithGoogle();
       if (result.error) {
         setBusy(false);
-        setError(result.error.message || "Google sign-in could not be started.");
+        setError("Google sign-in could not be completed. Please try again.");
       }
-    } catch (err) {
+    } catch {
       setBusy(false);
-      setError(err.message || "Google sign-in could not be started.");
-    }
-  }
-
-  async function handleReset() {
-    setError("");
-    setNotice("");
-    if (!email.trim()) {
-      setError("Enter the email address for your Triggrr account first.");
-      return;
-    }
-    setBusy(true);
-    try {
-      const result = await resetPassword(email.trim());
-      if (result.error) {
-        setError(result.error.message);
-      } else {
-        setNotice("Check your email for a password-reset link. Open it in this browser and set a Triggrr password. You can then use that password for email sign-in.");
-      }
-    } catch (err) {
-      setError(err.message || "Could not send the password-reset email.");
-    } finally {
-      setBusy(false);
+      setError("Google sign-in could not be completed. Please try again.");
     }
   }
 
@@ -107,7 +82,6 @@ export default function PortalLogin() {
             </div>
           )}
           {error && <div role="alert" className="mt-5 rounded-xl border border-red-400/20 bg-red-500/10 p-3 text-sm leading-6 text-red-200">{error}</div>}
-          {notice && <div role="status" className="mt-5 rounded-xl border border-emerald-400/20 bg-emerald-500/10 p-3 text-sm leading-6 text-emerald-200">{notice}</div>}
 
           <button
             type="button"
@@ -168,17 +142,6 @@ export default function PortalLogin() {
                 </button>
               </div>
             </label>
-            <div className="flex justify-end">
-              <button
-                type="button"
-                onClick={handleReset}
-                disabled={busy || !configured}
-                title="Email a link to set or reset your Triggrr password"
-                className="text-xs font-semibold text-purple-300 transition hover:text-cyan-300 disabled:opacity-40"
-              >
-                Forgot password?
-              </button>
-            </div>
             <button
               type="submit"
               disabled={busy || !configured}
@@ -189,7 +152,18 @@ export default function PortalLogin() {
               {!busy && <PortalIcon name="arrow" size={17} />}
             </button>
           </form>
-          <p className="mt-7 text-center text-xs leading-5 text-slate-500">Client accounts are created by Triggrr. Contact support if you need an invitation.</p>
+
+          <div className="mt-7 border-t border-white/[0.08] pt-6 text-center">
+            <p className="text-sm font-semibold text-slate-200">New to Triggrr?</p>
+            <p className="mt-1 text-xs leading-5 text-slate-500">Request a client workspace to get started. Accounts are created during onboarding.</p>
+            <Link
+              to="/get-started"
+              title="Request a Triggrr client workspace"
+              className="mt-4 inline-flex items-center gap-2 rounded-xl border border-purple-400/25 bg-purple-500/[0.08] px-4 py-2.5 text-sm font-semibold text-purple-200 transition hover:border-purple-300/50 hover:bg-purple-500/[0.14] hover:text-white"
+            >
+              Request a workspace <PortalIcon name="arrow" size={16} />
+            </Link>
+          </div>
         </div>
         <p className="mt-6 text-center text-xs text-slate-600">© {new Date().getFullYear()} Triggrr. All rights reserved.</p>
       </div>
